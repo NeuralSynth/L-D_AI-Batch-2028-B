@@ -29,7 +29,7 @@ export const llm = new ChatGoogleGenerativeAI({
   temperature: 0.7, 
 // what is temp?
   maxRetries: 2,
-  maxOutputTokens : 300
+  maxOutputTokens : 5000
 });
 
 console.log("STEP 2: LangChain model initialized");
