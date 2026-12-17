@@ -104,7 +104,7 @@ export async function generatePlan(req, res) {
 
 export async function chat(req, res) {
   try {
-    const { prompt } = req.body ?? {};
+    const { prompt  , conversationId } = req.body ?? {};
 
     if (typeof prompt !== "string" || !prompt.trim()) {
       return res.status(400).json({
@@ -115,13 +115,13 @@ export async function chat(req, res) {
     const userMessage = prompt.trim();
 
     // Step 1 — Retrieve previous messages
-    const history = getHistory();
+    const history = getHistory(conversationId);
     console.log(history)
 
     // Step 2 — Assemble the complete context
     const messages = [
       {
-        role: "assitant",
+        role: "system",
         content: STUDY_ASSISTANT_SYSTEM_PROMPT,
       },
       ...history,
@@ -142,11 +142,11 @@ export async function chat(req, res) {
     }
 
     // Step 4 — Save the successful conversation turn
-    addMessage("user", userMessage);
-    addMessage("assistant", response);
+    addMessage(conversationId , "user", userMessage);
+    addMessage(conversationId , "assistant", response);
 
     // Step 5 — Return the response
-    return res.status(200).json({ response });
+    return res.status(200).json({ conversationId, response });
 
   } catch (error) {
     console.error("AI Chat Error:", error.name);
