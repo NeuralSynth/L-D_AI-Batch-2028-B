@@ -11,7 +11,10 @@ import StudyPlan from "../models/StudyPlan.js"
 
 import { generateStudyPlan } from '../services/planner.service.js';
 
-import { getHistory , addMessage } from '../services/memory.service.js';
+import {
+  getHistory,
+  saveTurn,
+} from "../services/memory.service.js";
 
 
 
@@ -104,21 +107,31 @@ export async function generatePlan(req, res) {
 
 export async function chat(req, res) {
   try {
-    const { prompt  , conversationId } = req.body ?? {};
+    const { prompt, conversationId } = req.body ?? {};
 
+    // Step 1 — Validate prompt
     if (typeof prompt !== "string" || !prompt.trim()) {
       return res.status(400).json({
         error: "A valid prompt is required",
       });
     }
 
+    // Step 2 — Validate conversation ID
+    if (
+      typeof conversationId !== "string" ||
+      !/^[a-zA-Z0-9_-]{1,100}$/.test(conversationId)
+    ) {
+      return res.status(400).json({
+        error: "A valid conversation ID is required",
+      });
+    }
+
     const userMessage = prompt.trim();
 
-    // Step 1 — Retrieve previous messages
-    const history = getHistory(conversationId);
-    console.log(history)
+    // Step 3 — Retrieve persistent memory
+    const history = await getHistory(conversationId);
 
-    // Step 2 — Assemble the complete context
+    // Step 4 — Assemble context
     const messages = [
       {
         role: "system",
@@ -131,8 +144,19 @@ export async function chat(req, res) {
       },
     ];
 
-    // Step 3 — Invoke the LLM
-    const result = await llm.invoke(messages);
+    // Step 5 — Invoke LLM
+    let result;
+
+    try {
+      result = await llm.invoke(messages);
+    } catch (error) {
+      console.error("LLM Error:", error.name);
+
+      return res.status(502).json({
+        error: "Failed to generate AI response",
+      });
+    }
+
     const response = result.text?.trim();
 
     if (!response) {
@@ -141,18 +165,24 @@ export async function chat(req, res) {
       });
     }
 
-    // Step 4 — Save the successful conversation turn
-    addMessage(conversationId , "user", userMessage);
-    addMessage(conversationId , "assistant", response);
+    // Step 6 — Persist conversation turn
+    await saveTurn(
+      conversationId,
+      userMessage,
+      response
+    );
 
-    // Step 5 — Return the response
-    return res.status(200).json({ conversationId, response });
+    // Step 7 — Return response
+    return res.status(200).json({
+      conversationId,
+      response,
+    });
 
   } catch (error) {
-    console.error("AI Chat Error:", error.name);
+    console.error("Chat Error:", error.name);
 
-    return res.status(502).json({
-      error: "Failed to generate AI response",
+    return res.status(500).json({
+      error: "Failed to process conversation",
     });
   }
 }
