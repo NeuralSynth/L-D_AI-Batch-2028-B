@@ -11,6 +11,8 @@ import StudyPlan from "../models/StudyPlan.js"
 
 import { generateStudyPlan } from '../services/planner.service.js';
 
+import { getHistory , addMessage } from '../services/memory.service.js';
+
 
 
 export async function generatePlan(req, res) {
@@ -100,50 +102,60 @@ export async function generatePlan(req, res) {
 
 
 
-
 export async function chat(req, res) {
   try {
-
     const { prompt } = req.body ?? {};
 
-    // STEP 2 — Validate user input.
     if (typeof prompt !== "string" || !prompt.trim()) {
       return res.status(400).json({
-        error: "A non-empty prompt is required",
+        error: "A valid prompt is required",
       });
     }
 
-    const messages = [{ role: 'system', content: STUDY_ASSISTANT_SYSTEM_PROMPT },
-    { role: 'user', content: prompt }]
+    const userMessage = prompt.trim();
 
-    try {
-      // STEP 3 — Call Gemini through LangChain.
-      const result = await llm.invoke(messages);
+    // Step 1 — Retrieve previous messages
+    const history = getHistory();
+    console.log(history)
 
-      // STEP 4 — Extract generated text.
-      const response = result.content
+    // Step 2 — Assemble the complete context
+    const messages = [
+      {
+        role: "assitant",
+        content: STUDY_ASSISTANT_SYSTEM_PROMPT,
+      },
+      ...history,
+      {
+        role: "user",
+        content: userMessage,
+      },
+    ];
 
-      // System Prompt 
+    // Step 3 — Invoke the LLM
+    const result = await llm.invoke(messages);
+    const response = result.text?.trim();
 
-      // STEP 5 — Return the same JSON contract.
-      return res.json({
-        response
-      });
-
-
-    } catch (error) {
-      console.error("LangChain call failed:", error);
-
+    if (!response) {
       return res.status(502).json({
-        error: "AI service failed",
+        error: "AI returned an empty response",
       });
     }
 
+    // Step 4 — Save the successful conversation turn
+    addMessage("user", userMessage);
+    addMessage("assistant", response);
 
-
-
+    // Step 5 — Return the response
+    return res.status(200).json({ response });
 
   } catch (error) {
+    console.error("AI Chat Error:", error.name);
 
+    return res.status(502).json({
+      error: "Failed to generate AI response",
+    });
   }
 }
+
+
+// Memory , Context
