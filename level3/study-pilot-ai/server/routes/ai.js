@@ -1,9 +1,10 @@
 import {Router} from "express";
-import {chat} from "../controllers/ai.js";
+import {chat, getConversations} from "../controllers/ai.js";
 const router=Router();
 
 
 router.post("/chat",chat);
+router.get("/conversations", getConversations);
 
 
 

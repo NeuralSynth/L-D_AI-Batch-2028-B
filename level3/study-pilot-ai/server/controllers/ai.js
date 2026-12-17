@@ -8,6 +8,8 @@ import { STUDY_ASSISTANT_SYSTEM_PROMPT } from '../prompts/ChatSystemPrompt.js';
 
 import StudyGoal from '../models/StudyGoal.js';
 import StudyPlan from "../models/StudyPlan.js"
+import Conversation from "../models/Conversation.js";
+import Message from "../models/Message.js";
 
 import { generateStudyPlan } from '../services/planner.service.js';
 
@@ -189,3 +191,52 @@ export async function chat(req, res) {
 
 
 // Memory , Context
+
+// Retrieve all saved conversations with their complete message history.
+export async function getConversations(req, res) {
+  // This classroom app has no authentication or conversation ownership yet.
+  if (process.env.NODE_ENV === "production") {
+    return res.status(403).json({
+      error: "Conversation history requires authentication in production",
+    });
+  }
+
+  try {
+    const conversations = await Conversation.find({})
+      .sort({ updatedAt: -1, _id: 1 })
+      .lean();
+
+    const conversationIds = conversations.map((conversation) => conversation._id);
+
+    const messages = await Message.find({
+      conversationId: { $in: conversationIds },
+    })
+      .sort({ createdAt: 1, _id: 1 })
+      .lean();
+
+    // Group messages by conversation ID instead of querying once per chat.
+    const messagesByConversation = new Map();
+
+    for (const message of messages) {
+      if (!messagesByConversation.has(message.conversationId)) {
+        messagesByConversation.set(message.conversationId, []);
+      }
+
+      messagesByConversation.get(message.conversationId).push(message);
+    }
+
+    const history = conversations.map((conversation) => ({
+      ...conversation,
+      messages: messagesByConversation.get(conversation._id) || [],
+    }));
+
+    res.set("Cache-Control", "no-store");
+    return res.status(200).json({ conversations: history });
+  } catch (error) {
+    console.error("Conversation History Error:", error.name);
+
+    return res.status(500).json({
+      error: "Failed to fetch conversations",
+    });
+  }
+}
