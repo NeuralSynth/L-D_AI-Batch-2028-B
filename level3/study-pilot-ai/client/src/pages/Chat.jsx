@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { api } from "../services/api.js";
 
 function createConversation() {
@@ -11,6 +11,48 @@ export default function Chat() {
   const [prompt, setPrompt] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
+
+  const [loadingHistory, setLoadingHistory] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+
+    async function loadConversations() {
+      try {
+        const data = await api("/ai/conversations");
+
+        // Convert MongoDB documents into the format used by the chat UI.
+        const savedConversations = data.conversations.map((conversation) => ({
+          id: conversation._id,
+          title: conversation.title,
+          messages: conversation.messages.map((message) => ({
+            role: message.role === "user" ? "You" : "Assistant",
+            text: message.content,
+          })),
+        }));
+
+        if (cancelled) return;
+
+        // Keep the initial empty chat when no history has been saved.
+        if (savedConversations.length > 0) {
+          setConversations(savedConversations);
+          setConversationId(savedConversations[0].id);
+        }
+      } catch (err) {
+        if (!cancelled) {
+          setError("Could not load conversation history: " + err.message);
+        }
+      } finally {
+        if (!cancelled) setLoadingHistory(false);
+      }
+    }
+
+    loadConversations();
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
 
   const messages = conversations.find((c) => c.id === conversationId)?.messages ?? [];
 
@@ -35,7 +77,7 @@ export default function Chat() {
 
   async function send(e) {
     e.preventDefault();
-    if (!prompt.trim() || busy) return;
+    if (!prompt.trim() || busy || loadingHistory) return;
     const text = prompt.trim();
     const id = conversationId;
     setPrompt("");
@@ -56,12 +98,12 @@ export default function Chat() {
     <>
       <h1>AI study assistant</h1>
       <p>
-        Classroom integration point. Messages are displayed locally; only the
-        current prompt is sent.
+        Saved conversations are restored when the page loads. Only the current
+        prompt and conversation ID are sent when you chat.
       </p>
       <div className="chat-layout">
         <aside className="panel chat-sidebar">
-          <button type="button" onClick={newChat}>
+          <button type="button" onClick={newChat} disabled={loadingHistory}>
             + New chat
           </button>
           <ul>
@@ -72,9 +114,9 @@ export default function Chat() {
                   onClick={() => switchChat(c.id)}
                   aria-current={c.id === conversationId ? "true" : undefined}
                   className={`chat-sidebar-item${c.id === conversationId ? " active" : ""}`}
-                  title={c.messages[0]?.text || "New chat"}
+                  title={c.title || c.messages[0]?.text || "New chat"}
                 >
-                  {c.messages[0]?.text || "New chat"}
+                  {c.title || c.messages[0]?.text || "New chat"}
                 </button>
               </li>
             ))}
@@ -82,7 +124,9 @@ export default function Chat() {
         </aside>
         <section className="panel chat">
           <div className="messages">
-            {messages.length ? (
+            {loadingHistory ? (
+              <p role="status">Loading conversations…</p>
+            ) : messages.length ? (
               messages.map((m, i) => (
                 <div className="bubble" key={i}>
                   <strong>{m.role}</strong>
@@ -91,8 +135,7 @@ export default function Chat() {
               ))
             ) : (
               <p>
-                Ask a study question to get started once the AI backend is
-                implemented.
+                Ask a study question to get started.
               </p>
             )}
           </div>
@@ -106,11 +149,12 @@ export default function Chat() {
               Your question
               <textarea
                 required
+                disabled={loadingHistory}
                 value={prompt}
                 onChange={(e) => setPrompt(e.target.value)}
               />
             </label>
-            <button disabled={busy || !prompt.trim()}>
+            <button disabled={loadingHistory || busy || !prompt.trim()}>
               {busy ? "Sending…" : "Send"}
             </button>
           </form>
