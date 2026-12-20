@@ -1,10 +1,35 @@
 import React, { useState } from "react";
+import { api } from "../services/api.js";
 export default function Plans({ goals, plans, run }) {
   const [goalId, setGoal] = useState(""),
     [title, setTitle] = useState(""),
     [notes, setNotes] = useState(""),
     [tasks, setTasks] = useState(""),
-    [editing, setEditing] = useState(null);
+    [editing, setEditing] = useState(null),
+    [draft, setDraft] = useState(null),
+    [previewing, setPreviewing] = useState(false),
+    [confirming, setConfirming] = useState(false),
+    [previewError, setPreviewError] = useState("");
+  // A draft belongs to one goal. It is hidden while another goal is selected.
+  const visibleDraft = !editing && draft?.goalId === goalId ? draft : null;
+  async function preview() {
+    setPreviewing(true);
+    setPreviewError("");
+    try {
+      setDraft(await api("/plans/preview", "POST", { goalId }));
+    } catch (e) {
+      setPreviewError(e.message);
+    } finally {
+      setPreviewing(false);
+    }
+  }
+  async function confirmDraft() {
+    setConfirming(true);
+    const { goalVersion, previewId, generatedPlan } = draft;
+    if (await run("/plans/confirm", "POST", { goalId, goalVersion, previewId, generatedPlan }))
+      setDraft(null);
+    setConfirming(false);
+  }
   function reset() {
     setEditing(null);
     setTitle("");
@@ -48,7 +73,11 @@ export default function Plans({ goals, plans, run }) {
               required
               disabled={!!editing}
               value={goalId}
-              onChange={(e) => setGoal(e.target.value)}
+              onChange={(e) => {
+                setGoal(e.target.value);
+                setDraft(null);
+                setPreviewError("");
+              }}
             >
               <option value="">Select a goal</option>
               {goals.map((g) => (
@@ -90,15 +119,60 @@ export default function Plans({ goals, plans, run }) {
               <button
                 type="button"
                 className="secondary"
-                disabled={!goalId}
-                onClick={() => run("/plans/generate", "POST", { goalId })}
+                disabled={!goalId || previewing || confirming}
+                onClick={preview}
               >
-                Generate with AI · TODO
+                {previewing
+                  ? "Generating…"
+                  : visibleDraft
+                    ? "Regenerate AI preview"
+                    : "Preview AI plan"}
               </button>
             )}
           </div>
         </form>
+        {previewing && <p role="status">Generating a preview…</p>}
+        {previewError && (
+          <p role="alert" className="error">
+            {previewError}
+          </p>
+        )}
       </section>
+      {visibleDraft && (
+        <section className="panel">
+          <h2>AI plan preview (not saved)</h2>
+          <p>
+            {visibleDraft.days} days, {visibleDraft.availableHours} hours in total. Edit the draft
+            if needed, then save it.
+          </p>
+          <label>
+            Draft plan
+            <textarea
+              rows={16}
+              maxLength={50000}
+              value={visibleDraft.generatedPlan}
+              onChange={(e) => setDraft({ ...draft, generatedPlan: e.target.value })}
+            />
+          </label>
+          <div className="actions">
+            <button
+              type="button"
+              disabled={confirming || previewing || !visibleDraft.generatedPlan.trim()}
+              onClick={confirmDraft}
+            >
+              {confirming ? "Saving…" : "Confirm and save"}
+            </button>
+            <button
+              type="button"
+              className="secondary"
+              disabled={confirming}
+              onClick={() => setDraft(null)}
+            >
+              Discard
+            </button>
+          </div>
+        </section>
+      )}
       <div className="cards">
         {plans.map((p) => {
           const total = p.tasks.length,

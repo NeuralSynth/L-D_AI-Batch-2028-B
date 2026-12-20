@@ -1,108 +1,87 @@
-// CLASS 3 LIVE CODING: intentionally unimplemented.
-// Generate: validate goal ID, load goal, build prompt, invoke LLM, save plan.
-// Chat: validate prompt, invoke LLM (stateless), return {response}.
-
-
+import { randomUUID } from "node:crypto";
 import { llm } from '../services/llm.service.js'
 import { STUDY_ASSISTANT_SYSTEM_PROMPT } from '../prompts/ChatSystemPrompt.js';
 
 import StudyGoal from '../models/StudyGoal.js';
 import StudyPlan from "../models/StudyPlan.js"
-import Conversation from "../models/Conversation.js";
-import Message from "../models/Message.js";
-
 import { generateStudyPlan } from '../services/planner.service.js';
+import { countPlanDays } from "../services/planDays.js";
+import { httpError } from "../services/httpError.js";
 
 import {
+  CONVERSATION_ID,
   getHistory,
   saveTurn,
 } from "../services/memory.service.js";
 
 
 
+// Loads a goal that can be planned. Hours and deadline always come from MongoDB.
+async function loadPlannableGoal(goalId) {
+  if (typeof goalId !== "string" || !/^[a-f\d]{24}$/i.test(goalId)) {
+    throw httpError(400, "A valid goal ID is required");
+  }
+  const goal = await StudyGoal.findById(goalId);
+  if (!goal) throw httpError(404, "Study goal not found");
+  return { goal, days: countPlanDays(goal.deadline) };
+}
+
+function savePlan(goal, generatedPlan, previewId) {
+  return StudyPlan.create({
+    goalId: goal._id,
+    title: `AI Study Plan: ${goal.subject}`.slice(0, 120),
+    generatedPlan,
+    source: "ai",
+    previewId,
+  });
+}
+
+// Class 3 endpoint: generates and saves in one step, without student approval.
 export async function generatePlan(req, res) {
-  try {
+  const { goal, days } = await loadPlannableGoal(req.body?.goalId);
+  res.status(201).json(await savePlan(goal, await generateStudyPlan(goal, days)));
+}
 
-    // Step 1 — Extract goal ID
-    const { goalId } = req.body ?? {};
+// Generates a draft. Writes nothing to the database.
+export async function previewPlan(req, res) {
+  const { goal, days } = await loadPlannableGoal(req.body?.goalId);
+  const generatedPlan = await generateStudyPlan(goal, days);
+  res.json({
+    goalId: goal._id,
+    days,
+    availableHours: days * goal.hoursPerDay,
+    goalVersion: goal.updatedAt.toISOString(),
+    previewId: randomUUID(),
+    generatedPlan,
+  });
+}
 
-    // Step 2 — Validate goal ID
-    if (
-      typeof goalId !== "string"
-    ) {
-      return res.status(400).json({
-        error: "A valid goal ID is required",
-      });
-    }
-
-    // Step 3 — Fetch goal from MongoDB
-    const goal = await StudyGoal.findById(goalId);
-
-    if (!goal) {
-      return res.status(404).json({
-        error: "Study goal not found",
-      });
-    }
-
-    // Step 4 — Calculate available days
-    const today = new Date();
-    today.setUTCHours(0, 0, 0, 0);
-
-    const deadline = new Date(goal.deadline);
-    deadline.setUTCHours(0, 0, 0, 0);
-
-    const days =
-      Math.round(
-        (deadline - today) /
-        (1000 * 60 * 60 * 24)
-      ) + 1;
-
-    if (days <= 0) {
-      return res.status(400).json({
-        error: "Study goal deadline has already passed",
-      });
-    }
-
-    // Keep the initial demo within the output budget
-    if (days > 30) {
-      return res.status(400).json({
-        error: "AI plans currently support up to 30 days",
-      });
-    }
-
-    // Step 5 — Generate study plan using AI
-    const generatedPlan = await generateStudyPlan(
-      goal,
-      days
-    );
-
-    // Step 6 — Save generated plan in MongoDB
-    const studyPlan = await StudyPlan.create({
-      goalId: goal._id,
-
-      title: `AI Study Plan: ${goal.subject}`.slice(0, 120),
-
-      generatedPlan,
-
-      source: "ai",
-
-      tasks: [],
-    });
-
-    // Step 7 — Return saved study plan
-    return res.status(201).json(studyPlan);
-
-  } catch (error) {
-    console.error("Plan Generation Error:", error.message);
-
-    return res.status(500).json({
-      error: "Failed to generate study plan",
-    });
+// Saves the draft the student approved. Does not call the model.
+export async function confirmPlan(req, res) {
+  const { goalId, goalVersion, generatedPlan, previewId } = req.body ?? {};
+  if (typeof generatedPlan !== "string" || !generatedPlan.trim()) {
+    throw httpError(400, "The plan text is required");
+  }
+  if (typeof goalVersion !== "string" || !goalVersion) {
+    throw httpError(400, "The goal version from the preview is required");
+  }
+  if (previewId !== undefined && (typeof previewId !== "string" || !previewId)) {
+    throw httpError(400, "The preview ID must be a non-empty string");
   }
 
+  const { goal } = await loadPlannableGoal(goalId);
+  if (goal.updatedAt.toISOString() !== goalVersion) {
+    throw httpError(409, "This goal changed after the preview. Generate a new preview.");
+  }
 
-
-
+  try {
+    const plan = await savePlan(goal, generatedPlan, previewId);
+    res.status(201).json(plan);
+  } catch (error) {
+    // 11000 is a duplicate key: this preview is already saved, for example by a double click.
+    if (error.code !== 11000) throw error;
+    res.json(await StudyPlan.findOne({ previewId }));
+  }
 }
 
 
@@ -121,7 +100,7 @@ export async function chat(req, res) {
     // Step 2 — Validate conversation ID
     if (
       typeof conversationId !== "string" ||
-      !/^[a-zA-Z0-9_-]{1,100}$/.test(conversationId)
+      !CONVERSATION_ID.test(conversationId)
     ) {
       return res.status(400).json({
         error: "A valid conversation ID is required",
@@ -185,58 +164,6 @@ export async function chat(req, res) {
 
     return res.status(500).json({
       error: "Failed to process conversation",
-    });
-  }
-}
-
-
-// Memory , Context
-
-// Retrieve all saved conversations with their complete message history.
-export async function getConversations(req, res) {
-  // This classroom app has no authentication or conversation ownership yet.
-  if (process.env.NODE_ENV === "production") {
-    return res.status(403).json({
-      error: "Conversation history requires authentication in production",
-    });
-  }
-
-  try {
-    const conversations = await Conversation.find({})
-      .sort({ updatedAt: -1, _id: 1 })
-      .lean();
-
-    const conversationIds = conversations.map((conversation) => conversation._id);
-
-    const messages = await Message.find({
-      conversationId: { $in: conversationIds },
-    })
-      .sort({ createdAt: 1, _id: 1 })
-      .lean();
-
-    // Group messages by conversation ID instead of querying once per chat.
-    const messagesByConversation = new Map();
-
-    for (const message of messages) {
-      if (!messagesByConversation.has(message.conversationId)) {
-        messagesByConversation.set(message.conversationId, []);
-      }
-
-      messagesByConversation.get(message.conversationId).push(message);
-    }
-
-    const history = conversations.map((conversation) => ({
-      ...conversation,
-      messages: messagesByConversation.get(conversation._id) || [],
-    }));
-
-    res.set("Cache-Control", "no-store");
-    return res.status(200).json({ conversations: history });
-  } catch (error) {
-    console.error("Conversation History Error:", error.name);
-
-    return res.status(500).json({
-      error: "Failed to fetch conversations",
     });
   }
 }

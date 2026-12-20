@@ -19,17 +19,10 @@ export default function Chat() {
 
     async function loadConversations() {
       try {
-        const data = await api("/ai/conversations");
+        const data = await api("/conversations");
 
-        // Convert MongoDB documents into the format used by the chat UI.
-        const savedConversations = data.conversations.map((conversation) => ({
-          id: conversation._id,
-          title: conversation.title,
-          messages: conversation.messages.map((message) => ({
-            role: message.role === "user" ? "You" : "Assistant",
-            text: message.content,
-          })),
-        }));
+        // messages: null means "not loaded yet". The effect below fills it in.
+        const savedConversations = data.map(({ id, title }) => ({ id, title, messages: null }));
 
         if (cancelled) return;
 
@@ -54,7 +47,34 @@ export default function Chat() {
     };
   }, []);
 
-  const messages = conversations.find((c) => c.id === conversationId)?.messages ?? [];
+  const active = conversations.find((c) => c.id === conversationId);
+  const messages = active?.messages ?? [];
+  const needsMessages = active?.messages === null;
+
+  // Fetch a saved transcript the first time its chat is opened.
+  useEffect(() => {
+    if (!needsMessages) return;
+    let cancelled = false;
+
+    api(`/conversations/${conversationId}/messages`)
+      .then((data) => {
+        if (cancelled) return;
+        const loaded = data.messages.map((message) => ({
+          role: message.role === "user" ? "You" : "Assistant",
+          text: message.content,
+        }));
+        setConversations((cs) =>
+          cs.map((c) => (c.id === conversationId ? { ...c, messages: loaded } : c))
+        );
+      })
+      .catch((err) => {
+        if (!cancelled) setError("Could not load this conversation: " + err.message);
+      });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [conversationId, needsMessages]);
 
   function addMessage(id, message) {
     setConversations((cs) =>
@@ -77,7 +97,7 @@ export default function Chat() {
 
   async function send(e) {
     e.preventDefault();
-    if (!prompt.trim() || busy || loadingHistory) return;
+    if (!prompt.trim() || busy || loadingHistory || needsMessages) return;
     const text = prompt.trim();
     const id = conversationId;
     setPrompt("");
@@ -114,9 +134,9 @@ export default function Chat() {
                   onClick={() => switchChat(c.id)}
                   aria-current={c.id === conversationId ? "true" : undefined}
                   className={`chat-sidebar-item${c.id === conversationId ? " active" : ""}`}
-                  title={c.title || c.messages[0]?.text || "New chat"}
+                  title={c.title || c.messages?.[0]?.text || "New chat"}
                 >
-                  {c.title || c.messages[0]?.text || "New chat"}
+                  {c.title || c.messages?.[0]?.text || "New chat"}
                 </button>
               </li>
             ))}
@@ -126,6 +146,8 @@ export default function Chat() {
           <div className="messages">
             {loadingHistory ? (
               <p role="status">Loading conversations…</p>
+            ) : needsMessages ? (
+              !error && <p role="status">Loading messages…</p>
             ) : messages.length ? (
               messages.map((m, i) => (
                 <div className="bubble" key={i}>
@@ -154,7 +176,7 @@ export default function Chat() {
                 onChange={(e) => setPrompt(e.target.value)}
               />
             </label>
-            <button disabled={loadingHistory || busy || !prompt.trim()}>
+            <button disabled={loadingHistory || needsMessages || busy || !prompt.trim()}>
               {busy ? "Sending…" : "Send"}
             </button>
           </form>

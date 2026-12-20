@@ -7,7 +7,7 @@ realistic and achievable study schedules.
 Follow these rules:
 
 - Create a day-wise study plan.
-- Respect the student's available study hours.
+- Respect the student's available study hours. Each day's allocations must not exceed the hours per day.
 - Adjust difficulty based on proficiency.
 - Cover all the requested topics.
 - Include practical exercises.

@@ -1,4 +1,5 @@
 import { llm } from "./llm.service.js";
+import { httpError } from "./httpError.js";
 
 import {
   STUDY_PLANNER_SYSTEM_PROMPT,
@@ -25,14 +26,20 @@ export async function generateStudyPlan(goal, days) {
   ];
 
   // Step 3 — Invoke the LLM
-  const result = await llm.invoke(messages);
+  let result;
+  try {
+    result = await llm.invoke(messages);
+  } catch (error) {
+    console.error("LLM Error:", error.name);
+    throw httpError(502, "Failed to generate a study plan");
+  }
 
   // Step 4 — Extract AI response
   const generatedPlan = result.text?.trim();
 
   // Step 5 — Validate AI response
   if (!generatedPlan) {
-    throw new Error("AI returned an empty study plan");
+    throw httpError(502, "AI returned an empty study plan");
   }
 
   // Step 6 — Return the generated plan

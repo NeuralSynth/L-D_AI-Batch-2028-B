@@ -14,6 +14,8 @@ const schema = new mongoose.Schema(
     generatedPlan: { type: String, default: "", maxlength: 50000 },
     source: { type: String, enum: ["manual", "ai"], default: "manual" },
     tasks: [taskSchema],
+    // Set when an AI preview is confirmed, so one preview is saved only once.
+    previewId: { type: String, maxlength: 100, unique: true, sparse: true },
   },
   { timestamps: true },
 );

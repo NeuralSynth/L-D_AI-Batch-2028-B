@@ -1,6 +1,8 @@
 import Conversation from "../models/Conversation.js";
 import Message from "../models/Message.js";
 
+export const CONVERSATION_ID = /^[a-zA-Z0-9_-]{1,100}$/;
+
 export async function getHistory(conversationId) {
   const messages = await Message.find({
     conversationId,
@@ -17,6 +19,8 @@ export async function getHistory(conversationId) {
   }));
 }
 
+// Not atomic. If the message write fails after the upsert, the conversation is
+// left without this turn, the client gets a 500, and sending again repairs it.
 export async function saveTurn(
   conversationId,
   userMessage,
